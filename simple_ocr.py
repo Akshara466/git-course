@@ -41,7 +41,7 @@ for line in result:
 img.save(output_image_path)
 print(f"Annotated image saved to: {output_image_path}")
 
-# Save CSV
+# Save CSV file
 with open(output_csv_path, mode='w', newline='', encoding='utf-8') as f:
     writer = csv.writer(f)
     writer.writerow(["Text", "Confidence", "Box"])
