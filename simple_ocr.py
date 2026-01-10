@@ -1,54 +1,96 @@
+import os
+import cv2
+import json
+import csv
 from paddleocr import PaddleOCR
 from PIL import Image, ImageDraw, ImageFont
-import csv
 
-# Paths
-image_path = r"C:\Users\aksha\Downloads\python\images\test_image.png"
-output_image_path = r"C:\Users\aksha\Downloads\python\annotated.jpeg"
-output_csv_path = r"C:\Users\aksha\Downloads\python\ocr_results.csv"
+# ================= PATH SETUP =================
+BASE_DIR = r"C:\Users\aksha\Downloads\python"
 
-# Initialize PaddleOCR
-ocr = PaddleOCR(lang="en")  # English
+IMAGE_PATH = os.path.join(BASE_DIR, "images", "test_image.png")
+JSON_PATH = os.path.join(BASE_DIR, "expected_ui.json")
+OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 
-# Predict
-result = ocr.predict(image_path)
+os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-# Check the structure
-print(result)  # <-- Inspect this in the console first
+OUTPUT_IMAGE = os.path.join(OUTPUT_DIR, "annotated.png")
+OUTPUT_CSV = os.path.join(OUTPUT_DIR, "report.csv")
+TEMP_IMAGE = os.path.join(OUTPUT_DIR, "preprocessed.png")
 
-# Open image
-img = Image.open(image_path)
+CONFIDENCE_THRESHOLD = 0.70
+
+# ================= VALIDATION =================
+if not os.path.exists(IMAGE_PATH):
+    raise FileNotFoundError(f"Image not found: {IMAGE_PATH}")
+
+if not os.path.exists(JSON_PATH):
+    raise FileNotFoundError(f"JSON file not found: {JSON_PATH}")
+
+# ================= LOAD EXPECTED TEXT =================
+with open(JSON_PATH, "r", encoding="utf-8") as f:
+    expected_data = json.load(f)
+
+expected_texts = set(expected_data.values())
+
+# ================= IMAGE PREPROCESSING =================
+img_cv = cv2.imread(IMAGE_PATH)
+
+if img_cv is None:
+    raise ValueError("Failed to load image. Unsupported format or corrupted file.")
+
+gray = cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
+gray = cv2.resize(gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+_, thresh = cv2.threshold(gray, 150, 255, cv2.THRESH_BINARY)
+
+cv2.imwrite(TEMP_IMAGE, thresh)
+
+# ================= OCR =================
+ocr = PaddleOCR(lang="en")
+results = ocr.predict(TEMP_IMAGE)
+
+# ================= DRAW SETUP =================
+img = Image.open(IMAGE_PATH)
 draw = ImageDraw.Draw(img)
 
-# Optional font
 try:
-    font = ImageFont.truetype("arial.ttf", 18)
+    font = ImageFont.truetype("arial.ttf", 16)
 except:
     font = ImageFont.load_default()
 
-# Draw boxes and text safely
-for line in result:
-    # Each line is usually a dict with keys: 'det_box', 'rec_text', 'rec_score'
-    box = line.get("det_box") or line.get("bbox")  # try both
-    text = line.get("rec_text") or line.get("text") or ""
-    confidence = line.get("rec_score") or line.get("score") or 0.0
-    
+report_rows = []
+
+# ================= PROCESS RESULTS =================
+for line in results:
+    text = line.get("rec_text", "").strip()
+    confidence = line.get("rec_score", 0.0)
+    box = line.get("det_box")
+
+    if not text or confidence < CONFIDENCE_THRESHOLD:
+        continue
+
+    status = "PASS" if text in expected_texts else "FAIL"
+    color = "green" if status == "PASS" else "red"
+
     if box:
-        draw.polygon([tuple(point) for point in box], outline="red")
-        draw.text((box[0][0], box[0][1]-20), f"{text} ({confidence:.2f})", fill="red", font=font)
+        draw.polygon([tuple(p) for p in box], outline=color, width=2)
+        draw.text(
+            (box[0][0], max(0, box[0][1] - 18)),
+            f"{text} ({status})",
+            fill=color,
+            font=font
+        )
 
-# Save annotated image
-img.save(output_image_path)
-print(f"Annotated image saved to: {output_image_path}")
+    report_rows.append([text, f"{confidence:.2f}", status])
 
-# Save CSV file
-with open(output_csv_path, mode='w', newline='', encoding='utf-8') as f:
+# ================= SAVE OUTPUTS =================
+img.save(OUTPUT_IMAGE)
+
+with open(OUTPUT_CSV, "w", newline="", encoding="utf-8") as f:
     writer = csv.writer(f)
-    writer.writerow(["Text", "Confidence", "Box"])
-    for line in result:
-        box = line.get("det_box") or line.get("bbox")
-        text = line.get("rec_text") or line.get("text") or ""
-        confidence = line.get("rec_score") or line.get("score") or 0.0
-        writer.writerow([text, confidence, box])
+    writer.writerow(["Detected Text", "Confidence", "Status"])
+    writer.writerows(report_rows)
 
-print(f"OCR results saved to CSV: {output_csv_path}")
+print("✅ OCR UI Text Validation Completed Successfully")
+print(f"📸 Annotated Image : {OUTPUT_IMAGE}")
+print(f"📄 Report CSV     : {OUTPUT_CSV}")
